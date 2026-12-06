@@ -12,10 +12,13 @@ use Getopt::Long             qw(GetOptions);
 use JSON                     qw(to_json);
 use LWP::UserAgent           ();
 
-my @DEFAULT_URLS
-	= (
-	'https://calendar.google.com/calendar/ical/63nbat07agq7lmlrqbren3o2h8%40group.calendar.google.com/public/basic.ics',
-	);
+my @DEFAULT_FEEDS = (
+	{
+		ics =>
+			'https://calendar.google.com/calendar/ical/63nbat07agq7lmlrqbren3o2h8%40group.calendar.google.com/public/basic.ics',
+		url => 'http://frankfurt.pm',
+	},
+);
 
 main();
 
@@ -24,21 +27,22 @@ sub main {
 	GetOptions( 'days=i' => \$days )
 		or die "Usage: $0 [--days N] [url ...]\n";
 
-	my @urls = @ARGV ? @ARGV : @DEFAULT_URLS;
-	my $now  = DateTime->now( time_zone => 'UTC' );
-	my $end  = $now->clone->add( days => $days );
+	my @feeds
+		= @ARGV ? map { { ics => $_, url => '' } } @ARGV : @DEFAULT_FEEDS;
+	my $now = DateTime->now( time_zone => 'UTC' );
+	my $end = $now->clone->add( days => $days );
 
 	my $ua = LWP::UserAgent->new( timeout => 30 );
 	my @events;
 
-	for my $url (@urls) {
-		my $res = $ua->get($url);
+	for my $feed (@feeds) {
+		my $res = $ua->get( $feed->{ics} );
 		if ( !$res->is_success ) {
-			warn "Failed to fetch $url: " . $res->status_line . "\n";
+			warn "Failed to fetch $feed->{ics}: " . $res->status_line . "\n";
 			next;
 		}
 		my $ics = $res->decoded_content;
-		push @events, parse_ics( $ics, $now, $end );
+		push @events, parse_ics( $ics, $now, $end, $feed->{url} );
 	}
 
 	@events = sort { $a->{begin} cmp $b->{begin} } @events;
@@ -51,7 +55,7 @@ sub main {
 }
 
 sub parse_ics {
-	my ( $ics, $window_start, $window_end ) = @_;
+	my ( $ics, $window_start, $window_end, $default_url ) = @_;
 
 	my $cal = Data::ICal->new( data => $ics );
 	if ( !$cal ) {
@@ -101,7 +105,7 @@ sub parse_ics {
 		next if $dtstart < $window_start || $dtstart > $window_end;
 
 		my $dtend = parse_event_dt( $vevent, 'dtend', $default_tz );
-		push @results, build_entry( $vevent, $dtstart, $dtend );
+		push @results, build_entry( $vevent, $dtstart, $dtend, $default_url );
 	}
 
 	for my $vevent (@recurring) {
@@ -140,7 +144,8 @@ sub parse_ics {
 
 			my $occ_end
 				= $duration ? $occ->clone->add_duration($duration) : undef;
-			push @results, build_entry( $vevent, $occ, $occ_end );
+			push @results,
+				build_entry( $vevent, $occ, $occ_end, $default_url );
 		}
 	}
 
@@ -194,7 +199,7 @@ sub collect_exdates {
 }
 
 sub build_entry {
-	my ( $vevent, $dtstart, $dtend ) = @_;
+	my ( $vevent, $dtstart, $dtend, $default_url ) = @_;
 
 	my $w3c = DateTime::Format::W3CDTF->new( strict => 1 );
 
@@ -206,7 +211,7 @@ sub build_entry {
 	my $desc_prop = $vevent->property('description');
 	my $desc      = $desc_prop ? $desc_prop->[0]->value : '';
 
-	my $url = extract_url( $vevent, $location, $desc );
+	my $url = extract_url( $vevent, $location, $desc, $default_url );
 
 	my $text = format_date_text( $dtstart, $dtend );
 	if ( defined $location && length $location ) {
@@ -232,7 +237,7 @@ sub build_entry {
 }
 
 sub extract_url {
-	my ( $vevent, $location, $desc ) = @_;
+	my ( $vevent, $location, $desc, $default_url ) = @_;
 
 	if ( my $url_prop = $vevent->property('url') ) {
 		return $url_prop->[0]->value if $url_prop->[0]->value;
@@ -243,7 +248,7 @@ sub extract_url {
 	if ( $desc =~ m{(https?://[^\s<>"]+)}i ) {
 		return $1;
 	}
-	return '';
+	return $default_url // '';
 }
 
 sub is_online {
