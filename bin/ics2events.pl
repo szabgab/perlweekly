@@ -208,9 +208,14 @@ sub build_entry {
 
 	my $url = extract_url( $vevent, $location, $desc );
 
+	my $text = format_date_text( $dtstart, $dtend );
+	if ( defined $location && length $location ) {
+		$text .= " - $location";
+	}
+
 	my $entry = {
 		begin => $w3c->format_datetime($dtstart),
-		text  => format_date_text( $dtstart, $dtend ),
+		text  => $text,
 		title => $title,
 		url   => $url,
 	};
